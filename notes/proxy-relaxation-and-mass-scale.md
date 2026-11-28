@@ -108,10 +108,12 @@ obstacles, or filter the pair in the destination solve.
 
 (`proxy_relaxation_min` in `"aitken"` mode). The default stays `1.0`.
 
-This is a convenience, not a fix of the mechanism. In our tests the automatic
-value was as free of chatter as a hand-picked one but not better, and the
-constant 0.5 is only loosely pinned down (products between 0.2 and 2 behaved
-the same). Do not use it when the destination solve contains heavy bodies that
+This is a convenience, not a fix of the mechanism, and it is not better than a
+hand-picked value. On 64 trials, `proxy_relaxation=0.02` gave no chatter with
+`mass_scale=10`, 3 chattering trials with the automatic value of 25, and 6 with
+`proxy_relaxation=0.005, mass_scale=100`; the success rate was highest with
+`mass_scale=10`. The product is a rough guide only: a proxy that is too light
+chatters, but heavier is not monotonically better. Do not use it when the destination solve contains heavy bodies that
 should push the source back: a heavier proxy exchanges more momentum with them
 than the real body would.
 
