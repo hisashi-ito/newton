@@ -261,7 +261,17 @@ class SolverCoupledProxy(SolverCoupled):
                 mass/inertia and particle mass when assigning destination
                 proxy properties. This does not modify the source modeled
                 free-body mass/inertia or particle mass. Must be finite and
-                positive.
+                positive, or ``"auto"``. With ``"auto"`` the scale is
+                ``max(1, 0.5 / proxy_relaxation)`` (using
+                ``proxy_relaxation_min`` in ``"aitken"`` mode). The harvested
+                feedback acts like a spring between a source body and its
+                proxy with stiffness ``mass_scale * m / dt**2``; fixed
+                relaxation hands only ``proxy_relaxation`` of it to the source
+                per step, so a source body moving at speed ``v`` overshoots a
+                contact by about ``v * dt / sqrt(proxy_relaxation * mass_scale)``
+                before the feedback catches up. ``"auto"`` keeps that product
+                at 0.5 so strongly under-relaxed feedback does not let the
+                source sink through thin deformables.
             mode: Proxy transfer mode, ``"lagged"`` or ``"staggered"``.
                 ``"lagged"`` syncs source begin poses and end velocities, then
                 prepares proxies to avoid double-counting lagged feedback.
@@ -299,7 +309,7 @@ class SolverCoupledProxy(SolverCoupled):
         proxy_bodies: Sequence[int] | None = None
         joints: Sequence[int] = ()
         proxy_joints: Sequence[int] | None = None
-        mass_scale: float = 1.0
+        mass_scale: float | str = 1.0
         mode: str = "lagged"
         proxy_relaxation: float = 1.0
         proxy_relaxation_mode: str = "fixed"
@@ -377,17 +387,35 @@ class SolverCoupledProxy(SolverCoupled):
             if not proxy.bodies and not proxy.particles and not proxy.joints:
                 raise ValueError("Proxy mapping must contain at least one body, particle, or joint")
 
-            mass_scale = float(proxy.mass_scale)
-            if not np.isfinite(mass_scale) or mass_scale <= 0.0:
-                raise ValueError(f"Proxy mass_scale must be finite and > 0, got {proxy.mass_scale!r}")
-
             cls._proxy_mode_value(proxy.mode)
             relaxation = cls._proxy_relaxation_value(proxy.proxy_relaxation)
             relaxation_mode = cls._proxy_relaxation_mode_value(proxy.proxy_relaxation_mode)
             cls._proxy_relaxation_bounds(proxy, relaxation, relaxation_mode)
+            cls._proxy_mass_scale_value(proxy)
 
             if proxy.collide_interval is not None:
                 cls._positive_integer(proxy.collide_interval, "Proxy collide_interval")
+
+    _AUTO_MASS_SCALE_GAIN = 0.5
+
+    @classmethod
+    def _proxy_mass_scale_value(cls, proxy) -> float:
+        """Resolve ``Proxy.mass_scale``, including the ``"auto"`` setting."""
+        mass_scale = proxy.mass_scale
+        if isinstance(mass_scale, str):
+            if mass_scale != "auto":
+                raise ValueError(f"Proxy mass_scale must be a positive number or 'auto', got {mass_scale!r}")
+            relaxation = cls._proxy_relaxation_value(proxy.proxy_relaxation)
+            relaxation_mode = cls._proxy_relaxation_mode_value(proxy.proxy_relaxation_mode)
+            if relaxation_mode == int(_ProxyRelaxationMode.AITKEN):
+                relaxation, _ = cls._proxy_relaxation_bounds(proxy, relaxation, relaxation_mode)
+            if relaxation <= 0.0:
+                return 1.0
+            return max(1.0, cls._AUTO_MASS_SCALE_GAIN / relaxation)
+        mass_scale = float(mass_scale)
+        if not np.isfinite(mass_scale) or mass_scale <= 0.0:
+            raise ValueError(f"Proxy mass_scale must be finite and > 0, got {proxy.mass_scale!r}")
+        return mass_scale
 
     @staticmethod
     def _proxy_mode_value(mode: str) -> int:
@@ -697,7 +725,7 @@ class SolverCoupledProxy(SolverCoupled):
                     destination_local_to_proxy_global=wp.array(
                         destination_local_to_proxy_global, dtype=int, device=device
                     ),
-                    mass_scale=float(proxy.mass_scale),
+                    mass_scale=self._proxy_mass_scale_value(proxy),
                     mode=self._proxy_mode_value(proxy.mode),
                     proxy_relaxation=proxy_relaxation,
                     proxy_relaxation_mode=proxy_relaxation_mode,

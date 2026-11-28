@@ -2919,6 +2919,42 @@ class TestSolverCoupledBasic(unittest.TestCase):
                 ),
             )
 
+    def test_proxy_mass_scale_auto_follows_relaxation(self):
+        entries = [
+            SolverCoupled.Entry(name="A", solver=SolverSemiImplicit, bodies=[0]),
+            SolverCoupled.Entry(name="B", solver=SolverSemiImplicit, bodies=[1]),
+        ]
+
+        def mass_scale(**proxy_kwargs):
+            solver = SolverCoupledProxy(
+                model=self.model,
+                entries=entries,
+                coupling=SolverCoupledProxy.Config(
+                    proxies=[SolverCoupledProxy.Proxy(source="A", destination="B", bodies=[0], **proxy_kwargs)]
+                ),
+            )
+            return solver._proxy_mappings[0].mass_scale
+
+        # relaxation * mass_scale is held at 0.5, never scaling below the source mass
+        self.assertAlmostEqual(mass_scale(mass_scale="auto", proxy_relaxation=0.02), 25.0)
+        self.assertAlmostEqual(mass_scale(mass_scale="auto", proxy_relaxation=0.005), 100.0)
+        self.assertAlmostEqual(mass_scale(mass_scale="auto", proxy_relaxation=1.0), 1.0)
+        self.assertAlmostEqual(mass_scale(mass_scale="auto", proxy_relaxation=0.0), 1.0)
+        # Aitken relaxation can drop to its lower bound, so that bound sets the scale
+        self.assertAlmostEqual(
+            mass_scale(
+                mass_scale="auto",
+                proxy_relaxation=0.5,
+                proxy_relaxation_mode="aitken",
+                proxy_relaxation_min=0.05,
+                proxy_relaxation_max=1.0,
+            ),
+            10.0,
+        )
+        self.assertAlmostEqual(mass_scale(mass_scale=3.0, proxy_relaxation=0.02), 3.0)
+        with self.assertRaisesRegex(ValueError, "mass_scale"):
+            mass_scale(mass_scale="heavy")
+
     def test_proxy_coupling_rejects_invalid_numerical_config(self):
         entries = [
             SolverCoupled.Entry(name="A", solver=SolverSemiImplicit, bodies=[0]),
